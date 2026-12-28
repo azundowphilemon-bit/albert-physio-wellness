@@ -16,15 +16,17 @@ function ResetPasswordContent() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  
+
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
-  
+
   const [isSessionReady, setIsSessionReady] = useState<boolean | null>(null);
 
   useEffect(() => {
     let isMounted = true;
+    let unsubscribe: (() => void) | undefined;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
     async function verifyRecoverySession() {
       const urlError = searchParams.get('error_description') || searchParams.get('error');
@@ -39,62 +41,56 @@ function ResetPasswordContent() {
       const code = searchParams.get('code');
       if (code) {
         const { error: exchangeErr } = await supabase.auth.exchangeCodeForSession(code);
+        if (!isMounted) return;
         if (exchangeErr) {
-          if (isMounted) {
-            setError('This password reset link is invalid or has expired. Please request a new one.');
-            setIsSessionReady(false);
-          }
+          setError('This password reset link is invalid or has expired. Please request a new one.');
+          setIsSessionReady(false);
           return;
-        } else {
-          if (isMounted) {
-            setIsSessionReady(true);
-            return;
-          }
         }
+        setIsSessionReady(true);
+        return;
       }
 
       const { data: { session } } = await supabase.auth.getSession();
+      if (!isMounted) return;
       if (session) {
-        if (isMounted) {
-          setIsSessionReady(true);
-          return;
-        }
+        setIsSessionReady(true);
+        return;
       }
 
-      const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
-        if (event === 'PASSWORD_RECOVERY' || (event === 'SIGNED_IN' && session)) {
+      const { data: authListener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+        if (event === 'PASSWORD_RECOVERY' || (event === 'SIGNED_IN' && nextSession)) {
           if (isMounted) {
             setIsSessionReady(true);
             setError('');
           }
         }
       });
+      unsubscribe = () => authListener.subscription.unsubscribe();
 
-      const timeoutId = setTimeout(async () => {
+      timeoutId = setTimeout(async () => {
         if (!isMounted) return;
         const { data } = await supabase.auth.getSession();
+        if (!isMounted) return;
         if (data.session) {
           setIsSessionReady(true);
         } else {
           setIsSessionReady(false);
-          if (!error) {
-            setError('No active password reset session found. Security links expire after 1 hour or single use.');
-          }
+          setError((prev) =>
+            prev || 'No active password reset session found. Security links expire after 1 hour or single use.'
+          );
         }
       }, 1500);
-
-      return () => {
-        authListener.subscription.unsubscribe();
-        clearTimeout(timeoutId);
-      };
     }
 
     verifyRecoverySession();
 
     return () => {
       isMounted = false;
+      if (unsubscribe) unsubscribe();
+      if (timeoutId) clearTimeout(timeoutId);
     };
-  }, [searchParams, error]);
+  }, [searchParams]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,7 +110,7 @@ function ResetPasswordContent() {
 
     try {
       const { error: updateError } = await supabase.auth.updateUser({
-        password: password,
+        password,
       });
 
       if (updateError) {
@@ -175,7 +171,6 @@ function ResetPasswordContent() {
       {/* Right Form Column */}
       <div className="right-col p-8" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '2rem' }}>
         <div className="glass-card fade-in" style={{ maxWidth: '440px', width: '100%', padding: '2.5rem', borderRadius: '20px', boxShadow: '0 20px 40px rgba(15, 23, 42, 0.08)' }}>
-          
           <div style={{ marginBottom: '1.75rem' }}>
             <h2 style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--secondary-color)', marginBottom: '0.5rem' }}>
               {t.auth.resetFormTitle}
@@ -201,9 +196,9 @@ function ResetPasswordContent() {
 
           {isSessionReady === false && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '1.25rem', borderRadius: '12px' }}>
+              <div role="alert" style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '1.25rem', borderRadius: '12px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem' }}>
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#dc2626" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#dc2626" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <circle cx="12" cy="12" r="10" />
                     <line x1="12" y1="8" x2="12" y2="12" />
                     <line x1="12" y1="16" x2="12.01" y2="16" />
@@ -218,7 +213,7 @@ function ResetPasswordContent() {
               <Link
                 href="/forgot-password"
                 className="btn primary"
-                style={{ width: '100%', padding: '0.85rem', textAlign: 'center', borderRadius: '10px' }}
+                style={{ width: '100%', padding: '0.85rem', textAlign: 'center', borderRadius: '10px', textDecoration: 'none' }}
               >
                 {t.auth.requestNewLinkBtn}
               </Link>
@@ -234,16 +229,16 @@ function ResetPasswordContent() {
           {isSessionReady === true && (
             <>
               {error && (
-                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '0.85rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', fontSize: '0.9rem' }}>
+                <div role="alert" style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '0.85rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', fontSize: '0.9rem' }}>
                   {error}
                 </div>
               )}
 
               {success ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-                  <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', padding: '1.25rem', borderRadius: '12px' }}>
+                  <div role="status" style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', padding: '1.25rem', borderRadius: '12px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem' }}>
-                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                         <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
                         <polyline points="22 4 12 14.01 9 11.01" />
                       </svg>
@@ -266,14 +261,16 @@ function ResetPasswordContent() {
               ) : (
                 <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
                   <div className="form-group">
-                    <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 600, color: 'var(--secondary-color)', marginBottom: '0.4rem' }}>
+                    <label htmlFor="reset-password" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 600, color: 'var(--secondary-color)', marginBottom: '0.4rem' }}>
                       {t.auth.newPasswordLabel}
                     </label>
                     <div style={{ position: 'relative' }}>
                       <input
+                        id="reset-password"
                         type={showPassword ? 'text' : 'password'}
                         required
                         minLength={6}
+                        autoComplete="new-password"
                         placeholder={t.auth.atLeast6Chars}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
@@ -289,27 +286,31 @@ function ResetPasswordContent() {
                       <button
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
-                        style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', opacity: 0.6 }}
+                        style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', opacity: 0.7 }}
                         title={showPassword ? 'Hide password' : 'Show password'}
+                        aria-label={showPassword ? 'Hide new password' : 'Show new password'}
+                        aria-pressed={showPassword}
                       >
                         {showPassword ? (
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22"/></svg>
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22"/></svg>
                         ) : (
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                         )}
                       </button>
                     </div>
                   </div>
 
                   <div className="form-group">
-                    <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 600, color: 'var(--secondary-color)', marginBottom: '0.4rem' }}>
+                    <label htmlFor="reset-confirm-password" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 600, color: 'var(--secondary-color)', marginBottom: '0.4rem' }}>
                       {t.auth.confirmPasswordLabel}
                     </label>
                     <div style={{ position: 'relative' }}>
                       <input
+                        id="reset-confirm-password"
                         type={showConfirmPassword ? 'text' : 'password'}
                         required
                         minLength={6}
+                        autoComplete="new-password"
                         placeholder={t.auth.confirmPasswordLabel}
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
@@ -325,13 +326,15 @@ function ResetPasswordContent() {
                       <button
                         type="button"
                         onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                        style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', opacity: 0.6 }}
+                        style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', opacity: 0.7 }}
                         title={showConfirmPassword ? 'Hide password' : 'Show password'}
+                        aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                        aria-pressed={showConfirmPassword}
                       >
                         {showConfirmPassword ? (
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22"/></svg>
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22"/></svg>
                         ) : (
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                         )}
                       </button>
                     </div>
@@ -386,11 +389,13 @@ function ResetPasswordContent() {
 
 export default function ResetPasswordPage() {
   return (
-    <Suspense fallback={
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <p>Loading security portal...</p>
-      </div>
-    }>
+    <Suspense
+      fallback={
+        <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <p>Loading security portal...</p>
+        </div>
+      }
+    >
       <ResetPasswordContent />
     </Suspense>
   );

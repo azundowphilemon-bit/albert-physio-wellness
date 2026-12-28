@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useLanguage } from '@/lib/i18n';
@@ -9,6 +9,25 @@ import { LanguageSwitcher } from './LanguageSwitcher';
 export default function LandingPage() {
   const { t } = useLanguage();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    const handleClickOutside = (e: MouseEvent) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [mobileMenuOpen]);
 
   return (
     <div className="landing-page">
@@ -17,19 +36,20 @@ export default function LandingPage() {
       <header className="navbar">
         <div className="container nav-container">
           {/* Top-Left Mobile Menu Button + Dropdown (Mobile Only) */}
-          <div className="mobile-menu-wrapper">
+          <div className="mobile-menu-wrapper" ref={mobileMenuRef}>
             <button
               type="button"
               className="mobile-menu-btn"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label="Toggle navigation menu"
               aria-expanded={mobileMenuOpen}
+              aria-controls="home-mobile-menu"
             >
-              <span className="hamburger-icon">{mobileMenuOpen ? '✕' : '☰'}</span>
+              <span className="hamburger-icon" aria-hidden="true">{mobileMenuOpen ? '✕' : '☰'}</span>
             </button>
 
             {mobileMenuOpen && (
-              <nav className="mobile-menu-dropdown" aria-label="Mobile navigation">
+              <nav id="home-mobile-menu" className="mobile-menu-dropdown" aria-label="Mobile navigation">
                 <Link href="/" className="mobile-menu-link" onClick={() => setMobileMenuOpen(false)}>
                   🏠 {t.common.home}
                 </Link>
@@ -107,11 +127,11 @@ export default function LandingPage() {
               <Link href="/about" className="btn outline cta-btn" style={{ padding: '1rem 2rem', fontSize: '1rem' }}>{t.landing.ctaAbout}</Link>
             </div>
             <div className="hero-stats">
-              <div className="stat"><span className="stat-num">500+</span><span className="stat-label">{t.landing.statPatients}</span></div>
+              <div className="stat"><span className="stat-num">1-on-1</span><span className="stat-label">{t.landing.statPatients}</span></div>
               <div className="stat-divider" />
               <div className="stat"><span className="stat-num">Still Academy</span><span className="stat-label">{t.landing.statFaculty}</span></div>
               <div className="stat-divider" />
-              <div className="stat"><span className="stat-num">98%</span><span className="stat-label">{t.landing.statSatisfaction}</span></div>
+              <div className="stat"><span className="stat-num">4 Depts</span><span className="stat-label">{t.landing.statSatisfaction}</span></div>
             </div>
           </div>
           <div className="right-col fade-in" style={{ animationDelay: '0.2s' }}>
@@ -237,7 +257,7 @@ export default function LandingPage() {
         <div className="section-divider" />
 
         {/* Info: Hours + Contact + Map */}
-        <section className="info-section container fade-in" style={{ animationDelay: '0.6s' }}>
+        <section id="contact" className="info-section container fade-in" style={{ animationDelay: '0.6s' }}>
           <div className="section-title" style={{ marginBottom: '3rem' }}>
             <span className="section-badge">{t.landing.findBadge}</span>
             <h2>{t.landing.findTitle}</h2>
@@ -247,6 +267,9 @@ export default function LandingPage() {
           <div className="info-grid" style={{ marginBottom: '2.5rem' }}>
             <div className="info-card">
               <h3>{t.landing.openingHours}</h3>
+              <p style={{ fontSize: '0.85rem', color: '#854d0e', background: '#fef9c3', border: '1px solid #fde68a', borderRadius: '8px', padding: '0.6rem 0.85rem', marginBottom: '1rem' }}>
+                {t.landing.openingHoursPlannedNote}
+              </p>
               <ul className="hours-list">
                 <li><span>{t.landing.monThu}</span><span>08:00 – 18:00</span></li>
                 <li><span>{t.landing.friday}</span><span>08:00 – 15:00</span></li>
@@ -263,7 +286,7 @@ export default function LandingPage() {
               </p>
               <p className="contact-details">
                 <strong>{t.landing.phoneLabel}</strong><br />
-                +49 123 456 789
+                {t.landing.phoneComingSoon}
               </p>
               <p className="contact-details">
                 <strong>{t.landing.emailLabel}</strong><br />

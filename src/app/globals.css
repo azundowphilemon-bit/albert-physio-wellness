@@ -1245,12 +1245,23 @@ footer {
   padding: 0.75rem;
   text-align: center;
   font-weight: 500;
+  font-family: inherit;
+  font-size: 0.95rem;
   color: var(--text-primary);
   cursor: pointer;
   transition: all 0.2s ease;
 }
 
-.time-slot:hover:not(.booked) {
+.time-slot:focus-visible,
+.btn:focus-visible,
+.nav-link:focus-visible,
+.mobile-menu-btn:focus-visible,
+.mobile-menu-link:focus-visible {
+  outline: 3px solid rgba(13, 148, 136, 0.45);
+  outline-offset: 2px;
+}
+
+.time-slot:hover:not(.booked):not(:disabled) {
   border-color: var(--primary-color);
   background: var(--background-color);
 }

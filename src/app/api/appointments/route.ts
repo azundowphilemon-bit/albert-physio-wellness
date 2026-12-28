@@ -1,77 +1,74 @@
 import { NextResponse } from 'next/server';
-import { google } from 'googleapis';
-import { createClient } from '@supabase/supabase-js';
+import { verifyPatientRequest } from '@/lib/security/patientAuth';
+import { getClinicIntegrations } from '@/lib/google/clients';
+import { redactErrorForLog, unsanitizeSheetDisplay } from '@/lib/security/sanitize';
+import { isValidEmail } from '@/lib/validation/appointments';
 
 export async function GET(request: Request) {
   try {
+    const patient = await verifyPatientRequest(request);
+    if (!patient) {
+      return NextResponse.json(
+        { error: 'Unauthorized' },
+        { status: 401, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
-    const email = searchParams.get('email');
+    const requestedEmail = searchParams.get('email');
 
-    if (!email) {
-      return NextResponse.json({ error: 'Email is required.' }, { status: 400 });
+    if (requestedEmail) {
+      if (!isValidEmail(requestedEmail)) {
+        return NextResponse.json({ error: 'Invalid email parameter.' }, { status: 400 });
+      }
+      if (requestedEmail.trim().toLowerCase() !== patient.email) {
+        return NextResponse.json(
+          { error: 'Forbidden: cannot access another patient’s records.' },
+          { status: 403, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
     }
 
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    
-    const token = authHeader.replace('Bearer ', '');
-    const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
-    const { data: { user }, error } = await supabase.auth.getUser(token);
-    
-    if (error || !user || user.email?.toLowerCase() !== email.toLowerCase()) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const integrations = getClinicIntegrations();
+    if (!integrations.isSheetsConfigured()) {
+      return NextResponse.json(
+        { error: 'Appointment service is currently unavailable.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
-    if (!process.env.GOOGLE_CLIENT_EMAIL || !process.env.GOOGLE_PRIVATE_KEY || !process.env.GOOGLE_SHEET_ID) {
-      return NextResponse.json({ appointments: [] });
-    }
-
-    const privateKey = process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n');
-
-    const auth = new google.auth.GoogleAuth({
-      credentials: {
-        client_email: process.env.GOOGLE_CLIENT_EMAIL,
-        private_key: privateKey,
-      },
-      scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
-    });
-
-    const sheets = google.sheets({ version: 'v4', auth });
-
-    const spreadsheet = await sheets.spreadsheets.get({
-      spreadsheetId: process.env.GOOGLE_SHEET_ID,
-    });
-    const firstSheetTitle = spreadsheet.data.sheets?.[0]?.properties?.title || 'Sheet1';
-
-    const response = await sheets.spreadsheets.values.get({
-      spreadsheetId: process.env.GOOGLE_SHEET_ID,
-      range: `${firstSheetTitle}!A:N`,
-    });
-
-    const rows = response.data.values || [];
+    const { rows } = await integrations.getAllSheetRows();
 
     // Columns: [0]timestamp [1]firstName [2]lastName [3]dob [4]status [5]insurance
-    //          [6]email [7]phone [8]address [9]city [10]date [11]time [12]details
-    // Skip header row (index 0)
+    //          [6]email [7]phone [8]address [9]city [10]date [11]time [12]details [13]status
     const appointments = rows
-      .filter((row, i) => i > 0 && row[6]?.toLowerCase() === email.toLowerCase())
-      .map(row => ({
+      .filter((row, i) => i > 0 && unsanitizeSheetDisplay(row[6]).toLowerCase() === patient.email)
+      .map((row) => ({
         timestamp: row[0] || '',
-        firstName: row[1] || '',
-        lastName: row[2] || '',
-        patientStatus: row[4] || '',
-        insuranceType: row[5] || '',
-        appointmentDate: row[10] || '',
-        appointmentTime: row[11] || '',
-        appointmentDetails: row[12] || '',
-        status: row[13] || '',
+        firstName: unsanitizeSheetDisplay(row[1]),
+        lastName: unsanitizeSheetDisplay(row[2]),
+        patientStatus: unsanitizeSheetDisplay(row[4]),
+        insuranceType: unsanitizeSheetDisplay(row[5]),
+        appointmentDate: unsanitizeSheetDisplay(row[10]),
+        appointmentTime: unsanitizeSheetDisplay(row[11]),
+        appointmentDetails: unsanitizeSheetDisplay(row[12]),
+        status: unsanitizeSheetDisplay(row[13]),
       }))
-      .sort((a, b) => new Date(b.appointmentDate).getTime() - new Date(a.appointmentDate).getTime());
+      .sort((a, b) => {
+        const dateCmp = b.appointmentDate.localeCompare(a.appointmentDate);
+        if (dateCmp !== 0) return dateCmp;
+        return b.appointmentTime.localeCompare(a.appointmentTime);
+      });
 
-    return NextResponse.json({ appointments });
-
-  } catch (error: any) {
-    console.error('Appointments API Error:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { appointments },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (error: unknown) {
+    console.error('Appointments API Error:', redactErrorForLog(error));
+    return NextResponse.json(
+      { error: 'Unable to load appointments right now.' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 }

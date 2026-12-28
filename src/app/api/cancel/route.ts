@@ -1,119 +1,173 @@
 import { NextResponse } from 'next/server';
-import { google } from 'googleapis';
-import { createClient } from '@supabase/supabase-js';
+import {
+  getStaffSessionFromRequest,
+  hasOtherValidStaffSession,
+} from '@/lib/security/adminSession';
+import { verifyPatientRequest } from '@/lib/security/patientAuth';
+import {
+  findMatchingCalendarEvent,
+  getClinicIntegrations,
+} from '@/lib/google/clients';
+import { withSlotLock } from '@/lib/google/bookingLock';
+import { redactErrorForLog, unsanitizeSheetDisplay } from '@/lib/security/sanitize';
+import {
+  isValidDateString,
+  isValidEmail,
+  isValidTimeString,
+} from '@/lib/validation/appointments';
 
 export async function POST(request: Request) {
   try {
-    const { email, appointmentDate, appointmentTime } = await request.json();
+    const body = (await request.json().catch(() => null)) as {
+      email?: unknown;
+      appointmentDate?: unknown;
+      appointmentTime?: unknown;
+    } | null;
 
-    if (!email || !appointmentDate || !appointmentTime) {
-      return NextResponse.json({ error: 'Missing required fields.' }, { status: 400 });
+    if (
+      !isValidEmail(body?.email) ||
+      !isValidDateString(body?.appointmentDate) ||
+      !isValidTimeString(body?.appointmentTime)
+    ) {
+      return NextResponse.json(
+        { error: 'Valid email, appointmentDate, and appointmentTime are required.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    
-    const token = authHeader.replace('Bearer ', '');
-    const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
-    const { data: { user }, error } = await supabase.auth.getUser(token);
-    
-    if (error || !user || user.email?.toLowerCase() !== email.toLowerCase()) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const email = body.email.trim().toLowerCase();
+    const appointmentDate = body.appointmentDate;
+    const appointmentTime = body.appointmentTime;
+
+    // Role-based access control: allow authenticated Clinic Admin OR owning Patient
+    const adminSession = getStaffSessionFromRequest(request, 'admin');
+    const patient = adminSession ? null : await verifyPatientRequest(request);
+
+    if (!adminSession && !patient) {
+      const status = hasOtherValidStaffSession(request, 'admin') ? 403 : 401;
+      return NextResponse.json(
+        { error: status === 403 ? 'Forbidden: insufficient role.' : 'Unauthorized' },
+        { status, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
-    if (!process.env.GOOGLE_CLIENT_EMAIL || !process.env.GOOGLE_PRIVATE_KEY || !process.env.GOOGLE_SHEET_ID) {
-      return NextResponse.json({ error: 'Server misconfiguration.' }, { status: 500 });
+    if (patient && patient.email !== email) {
+      return NextResponse.json(
+        { error: 'Forbidden: you can only cancel your own appointments.' },
+        { status: 403, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
-    const privateKey = process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n');
-
-    const sheetsAuth = new google.auth.GoogleAuth({
-      credentials: { client_email: process.env.GOOGLE_CLIENT_EMAIL, private_key: privateKey },
-      scopes: ['https://www.googleapis.com/auth/spreadsheets'],
-    });
-
-    const sheets = google.sheets({ version: 'v4', auth: sheetsAuth });
-
-    // Get sheet name and all rows
-    const spreadsheet = await sheets.spreadsheets.get({ spreadsheetId: process.env.GOOGLE_SHEET_ID });
-    const firstSheetTitle = spreadsheet.data.sheets?.[0]?.properties?.title || 'Sheet1';
-
-    const sheetData = await sheets.spreadsheets.values.get({
-      spreadsheetId: process.env.GOOGLE_SHEET_ID,
-      range: `${firstSheetTitle}!A:N`,
-    });
-
-    const rows = sheetData.data.values || [];
-
-    // Columns: [6]=email, [10]=date, [11]=time — skip header row (index 0)
-    const rowIndex = rows.findIndex(
-      (row, i) => i > 0 &&
-             row[6]?.toLowerCase() === email.toLowerCase() &&
-             row[10] === appointmentDate &&
-             row[11] === appointmentTime
-    );
-
-    if (rowIndex === -1) {
-      return NextResponse.json({ error: 'Appointment not found.' }, { status: 404 });
+    const integrations = getClinicIntegrations();
+    if (!integrations.isSheetsConfigured()) {
+      return NextResponse.json(
+        { error: 'Appointment storage is currently unavailable.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
-    // Update column N (index 13) with "Cancelled" status
-    const sheetRowNumber = rowIndex + 1; // Sheets rows are 1-indexed
-    await sheets.spreadsheets.values.update({
-      spreadsheetId: process.env.GOOGLE_SHEET_ID,
-      range: `${firstSheetTitle}!N${sheetRowNumber}`,
-      valueInputOption: 'USER_ENTERED',
-      requestBody: { values: [['Cancelled']] },
-    });
+    const slotKey = `${appointmentDate}|${appointmentTime}`;
 
-    console.log(`✅ Marked row ${sheetRowNumber} as Cancelled in Sheets`);
+    return await withSlotLock(slotKey, async () => {
+      const { sheetTitle, rows } = await integrations.getAllSheetRows();
 
-    // Remove from Google Calendar
-    if (process.env.GOOGLE_CALENDAR_ID) {
-      try {
-        const calendarAuth = new google.auth.GoogleAuth({
-          credentials: { client_email: process.env.GOOGLE_CLIENT_EMAIL, private_key: privateKey },
-          scopes: ['https://www.googleapis.com/auth/calendar'],
-        });
+      // Match active (non-cancelled) appointment row first
+      const activeRowIndex = rows.findIndex(
+        (row, i) =>
+          i > 0 &&
+          unsanitizeSheetDisplay(row[6]).toLowerCase() === email &&
+          unsanitizeSheetDisplay(row[10]) === appointmentDate &&
+          unsanitizeSheetDisplay(row[11]) === appointmentTime &&
+          unsanitizeSheetDisplay(row[13]) !== 'Cancelled'
+      );
 
-        const calendar = google.calendar({ version: 'v3', auth: calendarAuth });
+      if (activeRowIndex === -1) {
+        const alreadyCancelled = rows.some(
+          (row, i) =>
+            i > 0 &&
+            unsanitizeSheetDisplay(row[6]).toLowerCase() === email &&
+            unsanitizeSheetDisplay(row[10]) === appointmentDate &&
+            unsanitizeSheetDisplay(row[11]) === appointmentTime &&
+            unsanitizeSheetDisplay(row[13]) === 'Cancelled'
+        );
 
-        const startOfDay = new Date(`${appointmentDate}T00:00:00`);
-        const endOfDay = new Date(`${appointmentDate}T23:59:59`);
-
-        const events = await calendar.events.list({
-          calendarId: process.env.GOOGLE_CALENDAR_ID,
-          timeMin: startOfDay.toISOString(),
-          timeMax: endOfDay.toISOString(),
-          singleEvents: true,
-        });
-
-        // Find the event matching the time slot
-        const match = events.data.items?.find(ev => {
-          if (!ev.start?.dateTime) return false;
-          const evTime = new Date(ev.start.dateTime).toLocaleTimeString('en-GB', {
-            hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin'
-          });
-          return evTime === appointmentTime;
-        });
-
-        if (match?.id) {
-          await calendar.events.delete({
-            calendarId: process.env.GOOGLE_CALENDAR_ID,
-            eventId: match.id,
-          });
-          console.log(`✅ Deleted calendar event: ${match.id}`);
+        if (alreadyCancelled) {
+          return NextResponse.json(
+            { error: 'This appointment has already been cancelled.' },
+            { status: 409, headers: { 'Cache-Control': 'no-store' } }
+          );
         }
-      } catch (calErr: any) {
-        console.error('❌ Calendar deletion error:', calErr.message);
-        // Don't fail the whole request if calendar delete fails
+
+        return NextResponse.json(
+          { error: 'Appointment not found.' },
+          { status: 404, headers: { 'Cache-Control': 'no-store' } }
+        );
       }
-    }
 
-    return NextResponse.json({ success: true, message: 'Appointment cancelled successfully.' });
+      const matchedRow = rows[activeRowIndex];
+      const patientName = `${unsanitizeSheetDisplay(matchedRow[1])} ${unsanitizeSheetDisplay(matchedRow[2])}`.trim();
+      const sheetRowNumber = activeRowIndex + 1;
 
-  } catch (error: any) {
-    console.error('Cancel API Error:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+      // 1. Delete matching Google Calendar event FIRST so calendar failure aborts cleanly before sheet mutation
+      let calendarDeleted = false;
+      if (integrations.isCalendarConfigured()) {
+        try {
+          const events = await integrations.listCalendarEventsForDate(appointmentDate);
+          const matchingEvent = findMatchingCalendarEvent(events, {
+            email,
+            dateStr: appointmentDate,
+            timeStr: appointmentTime,
+            patientName,
+          });
+
+          if (matchingEvent?.id) {
+            await integrations.deleteCalendarEvent(matchingEvent.id);
+            calendarDeleted = true;
+          }
+        } catch (calErr: unknown) {
+          console.error('Calendar cancellation sync error:', redactErrorForLog(calErr));
+          return NextResponse.json(
+            {
+              error: 'Failed to synchronize cancellation with Google Calendar. Please try again.',
+              syncFailed: 'calendar',
+            },
+            { status: 502, headers: { 'Cache-Control': 'no-store' } }
+          );
+        }
+      }
+
+      // 2. Mark column N as Cancelled in Google Sheets (RAW mode)
+      try {
+        await integrations.updateSheetRange(`${sheetTitle}!N${sheetRowNumber}`, [['Cancelled']]);
+      } catch (sheetErr: unknown) {
+        console.error('Sheets cancellation update error:', redactErrorForLog(sheetErr));
+        return NextResponse.json(
+          {
+            error: calendarDeleted
+              ? 'Calendar event was cancelled, but updating clinic records failed. Please notify clinic staff.'
+              : 'Failed to update appointment status in clinic records.',
+            syncFailed: 'sheets',
+            calendarDeleted,
+          },
+          { status: 502, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+
+      return NextResponse.json(
+        {
+          success: true,
+          message: 'Appointment cancelled successfully.',
+          calendarDeleted,
+          sheetUpdated: true,
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } }
+      );
+    });
+  } catch (error: unknown) {
+    console.error('Cancel API Error:', redactErrorForLog(error));
+    return NextResponse.json(
+      { error: 'Unable to cancel appointment right now.' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 }

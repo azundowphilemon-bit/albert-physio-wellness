@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
 
 export type Language = 'en' | 'de' | 'fr';
 
@@ -44,9 +44,9 @@ export const translations = {
         '. Grounded in European clinical rigor and Still Academy faculty standards, we integrate osteopathic medicine, multidisciplinary rehabilitation, and international hospital coordination.',
       ctaBook: 'Book Your Visit Now',
       ctaAbout: 'About ACOOR & Faculty →',
-      statPatients: 'Patients Treated',
+      statPatients: 'Individual Care',
       statFaculty: 'German Faculty',
-      statSatisfaction: 'Satisfaction Rate',
+      statSatisfaction: 'Rehab Departments',
       spotlightBadge: 'Welcome to ACOOR',
       spotlightTitle: 'Africa Clinic of Osteopathy and Rehabilitation',
       spotlightSubtitle:
@@ -80,7 +80,7 @@ export const translations = {
         'State-of-the-art rehabilitation, hands-on physical therapy, and personalized recovery protocols',
       specialistChip: '✓ 1-on-1 Certified Specialist',
       feeLabel: 'Consultation & Care',
-      feeDeposit: '90 GHS Online Deposit',
+      feeDeposit: 'Online payments launching soon',
       bookTreatmentBtn: 'Book Treatment →',
       treatmentsList: [
         {
@@ -229,7 +229,7 @@ export const translations = {
         {
           icon: '🔒',
           title: 'Private & Secure',
-          desc: 'Your health data is protected with industry-standard encryption.',
+          desc: 'All connections to our portal are secured via HTTPS.',
         },
         {
           icon: '💬',
@@ -250,7 +250,9 @@ export const translations = {
       findBadge: 'Find Us',
       findTitle: 'Visit Our Clinic',
       findSubtitle: 'Conveniently located in Pokuasi, Accra',
-      openingHours: 'Opening Hours',
+      openingHours: 'Planned Opening Hours',
+      openingHoursPlannedNote: 'Pre-launch notice: Official clinic opening date will be announced soon.',
+      phoneComingSoon: 'To be announced upon official opening',
       monThu: 'Monday – Thursday',
       friday: 'Friday',
       saturday: 'Saturday',
@@ -395,7 +397,7 @@ export const translations = {
       cardNumber: 'Card Number',
       expiryDate: 'Expiry Date',
       cvv: 'CVV',
-      testModeNotice: '🔒 Test mode — use any card number except 0000 0000 0000 0000 to simulate a successful payment.',
+      testModeNotice: 'Simulated test checkout only — no real charge is made and this is NOT a real payment confirmation. Use any fake test number except 0000 0000 0000 0000.',
       processing: 'Processing...',
       payDepositBtn: 'Pay GHS 90 Deposit',
       step1Title: '1. What brings you to us?',
@@ -589,9 +591,9 @@ export const translations = {
         '. Basierend auf europäischer klinischer Präzision und den Fakultätsstandards der deutschen Still Academy verbinden wir osteopathische Medizin, multidisziplinäre Rehabilitation und internationale Krankenhauskoordination.',
       ctaBook: 'Jetzt Termin Buchen',
       ctaAbout: 'Über ACOOR & Fakultät →',
-      statPatients: 'Behandelte Patienten',
+      statPatients: 'Einzelbetreuung',
       statFaculty: 'Deutsche Fakultät',
-      statSatisfaction: 'Patientenzufriedenheit',
+      statSatisfaction: 'Reha-Abteilungen',
       spotlightBadge: 'Willkommen bei ACOOR',
       spotlightTitle: 'Africa Clinic of Osteopathy and Rehabilitation',
       spotlightSubtitle:
@@ -625,7 +627,7 @@ export const translations = {
         'Modernste Rehabilitation, manuelle Physiotherapie und individuell abgestimmte Genesungsprotokolle',
       specialistChip: '✓ 1-zu-1 Zertifizierter Spezialist',
       feeLabel: 'Beratung & Therapie',
-      feeDeposit: '90 GHS Online-Anzahlung',
+      feeDeposit: 'Online-Zahlung folgt zur Eröffnung',
       bookTreatmentBtn: 'Behandlung Buchen →',
       treatmentsList: [
         {
@@ -774,7 +776,7 @@ export const translations = {
         {
           icon: '🔒',
           title: 'Privat & Sicher',
-          desc: 'Ihre Gesundheitsdaten sind durch modernste Verschlüsselung geschützt.',
+          desc: 'Alle Verbindungen zu unserem Portal sind über HTTPS geschützt.',
         },
         {
           icon: '💬',
@@ -795,7 +797,9 @@ export const translations = {
       findBadge: 'Standort',
       findTitle: 'Besuchen Sie Unsere Klinik',
       findSubtitle: 'Zentral gelegen in Pokuasi, Accra',
-      openingHours: 'Öffnungszeiten',
+      openingHours: 'Geplante Öffnungszeiten',
+      openingHoursPlannedNote: 'Vorab-Hinweis: Das offizielle Eröffnungsdatum wird in Kürze bekannt gegeben.',
+      phoneComingSoon: 'Wird zur offiziellen Eröffnung bekannt gegeben',
       monThu: 'Montag – Donnerstag',
       friday: 'Freitag',
       saturday: 'Samstag',
@@ -942,7 +946,7 @@ export const translations = {
       expiryDate: 'Ablaufdatum',
       cvv: 'Prüfziffer (CVV)',
       testModeNotice:
-        '🔒 Testmodus — verwenden Sie eine beliebige Kartennummer außer 0000 0000 0000 0000, um eine erfolgreiche Zahlung zu simulieren.',
+        'Nur simulierter Test-Checkout — es erfolgt keine echte Abbuchung und dies ist KEINE echte Zahlungsbestätigung. Verwenden Sie keine echten Kartendaten.',
       processing: 'Wird verarbeitet...',
       payDepositBtn: '90 GHS Anzahlung Bezahlen',
       step1Title: '1. Was führt Sie zu uns?',
@@ -1140,9 +1144,9 @@ export const translations = {
         ". Fondée sur la rigueur clinique européenne et les standards académiques de la Still Academy d'Allemagne, notre clinique intègre la médecine ostéopathique, la rééducation pluridisciplinaire et la coordination hospitalière internationale.",
       ctaBook: 'Réserver Votre Consultation',
       ctaAbout: 'À Propos d’ACOOR & Faculté →',
-      statPatients: 'Patients Traités',
+      statPatients: 'Soins Individuels',
       statFaculty: 'Faculté Allemande',
-      statSatisfaction: 'Taux de Satisfaction',
+      statSatisfaction: 'Départements de Rééducation',
       spotlightBadge: 'Bienvenue chez ACOOR',
       spotlightTitle: 'Africa Clinic of Osteopathy and Rehabilitation',
       spotlightSubtitle:
@@ -1176,7 +1180,7 @@ export const translations = {
         'Rééducation de pointe, thérapie manuelle personnalisée et protocoles de récupération sur mesure',
       specialistChip: '✓ Spécialiste Certifié (Individuel)',
       feeLabel: 'Consultation & Soins',
-      feeDeposit: 'Acompte en ligne de 90 GHS',
+      feeDeposit: 'Paiement en ligne bientôt disponible',
       bookTreatmentBtn: 'Réserver ce Soin →',
       treatmentsList: [
         {
@@ -1325,7 +1329,7 @@ export const translations = {
         {
           icon: '🔒',
           title: 'Privé & Sécurisé',
-          desc: 'Vos données médicales sont protégées par un chiffrement de niveau bancaire.',
+          desc: 'Toutes les connexions à notre portail sont sécurisées par HTTPS.',
         },
         {
           icon: '💬',
@@ -1346,7 +1350,9 @@ export const translations = {
       findBadge: 'Nous Trouver',
       findTitle: 'Visitez Notre Clinique',
       findSubtitle: 'Idéalement située à Pokuasi, Accra',
-      openingHours: 'Horaires d’Ouverture',
+      openingHours: 'Horaires Prévus',
+      openingHoursPlannedNote: 'Pré-ouverture : la date d’ouverture officielle sera annoncée prochainement.',
+      phoneComingSoon: 'Communiqué lors de l’ouverture officielle',
       monThu: 'Lundi – Jeudi',
       friday: 'Vendredi',
       saturday: 'Samedi',
@@ -1492,7 +1498,7 @@ export const translations = {
       expiryDate: "Date d'expiration",
       cvv: 'CVV',
       testModeNotice:
-        '🔒 Mode test — utilisez n’importe quel numéro de carte sauf 0000 0000 0000 0000 pour simuler un paiement réussi.',
+        'Paiement de démonstration uniquement — aucun débit réel n’est effectué et ceci n’est PAS une confirmation de paiement réelle. N’entrez pas de vraie carte.',
       processing: 'Traitement en cours...',
       payDepositBtn: "Payer l'Acompte de 90 GHS",
       step1Title: "1. Quel est le motif de votre consultation ?",
@@ -1672,29 +1678,56 @@ const LanguageContext = createContext<LanguageContextType>({
   t: translations.en,
 });
 
+const LANG_STORAGE_KEY = 'acoor_lang';
+const langListeners = new Set<() => void>();
+
+function readStoredLanguage(): Language {
+  if (typeof window === 'undefined') return 'en';
+  try {
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    if (saved === 'en' || saved === 'de' || saved === 'fr') {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'en';
+}
+
+function subscribeLanguage(listener: () => void): () => void {
+  langListeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === LANG_STORAGE_KEY) {
+      listener();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage);
+  }
+  return () => {
+    langListeners.delete(listener);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', onStorage);
+    }
+  };
+}
+
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLangState] = useState<Language>('en');
+  const lang = useSyncExternalStore(subscribeLanguage, readStoredLanguage, () => 'en' as Language);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('acoor_lang') as Language | null;
-      if (saved && (saved === 'en' || saved === 'de' || saved === 'fr')) {
-        setLangState(saved);
-        document.documentElement.lang = saved;
-      }
-    } catch {
-      // ignore storage errors
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = lang;
     }
-  }, []);
+  }, [lang]);
 
   const setLang = (newLang: Language) => {
-    setLangState(newLang);
     try {
-      localStorage.setItem('acoor_lang', newLang);
-      document.documentElement.lang = newLang;
+      window.localStorage.setItem(LANG_STORAGE_KEY, newLang);
     } catch {
       // ignore storage errors
     }
+    langListeners.forEach((listener) => listener());
   };
 
   return (

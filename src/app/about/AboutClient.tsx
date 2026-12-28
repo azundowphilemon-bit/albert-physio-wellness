@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useLanguage } from '@/lib/i18n';
@@ -9,6 +9,25 @@ import { LanguageSwitcher } from '../LanguageSwitcher';
 export default function AboutClient() {
   const { t } = useLanguage();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    const handleClickOutside = (e: MouseEvent) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [mobileMenuOpen]);
 
   return (
     <div className="landing-page">
@@ -16,19 +35,20 @@ export default function AboutClient() {
       <header className="navbar">
         <div className="container nav-container">
           {/* Top-Left Mobile Menu Button + Dropdown (Mobile Only) */}
-          <div className="mobile-menu-wrapper">
+          <div className="mobile-menu-wrapper" ref={mobileMenuRef}>
             <button
               type="button"
               className="mobile-menu-btn"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label="Toggle navigation menu"
               aria-expanded={mobileMenuOpen}
+              aria-controls="about-mobile-menu"
             >
-              <span className="hamburger-icon">{mobileMenuOpen ? '✕' : '☰'}</span>
+              <span className="hamburger-icon" aria-hidden="true">{mobileMenuOpen ? '✕' : '☰'}</span>
             </button>
 
             {mobileMenuOpen && (
-              <nav className="mobile-menu-dropdown" aria-label="Mobile navigation">
+              <nav id="about-mobile-menu" className="mobile-menu-dropdown" aria-label="Mobile navigation">
                 <Link href="/" className="mobile-menu-link" onClick={() => setMobileMenuOpen(false)}>
                   🏠 {t.common.home}
                 </Link>
@@ -235,10 +255,8 @@ export default function AboutClient() {
               ))}
             </div>
 
-            <a
-              href="https://wa.me/49123456789?text=Hello%20ACOOR,%20I%20would%20like%20to%20inquire%20about%20your%20International%20Hospital%20Advisory"
-              target="_blank"
-              rel="noopener noreferrer"
+            <Link
+              href="/#contact"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -252,8 +270,8 @@ export default function AboutClient() {
                 textDecoration: 'none',
               }}
             >
-              <span>💬</span> {t.about.sec5Cta}
-            </a>
+              <span>📩</span> {t.about.sec5Cta}
+            </Link>
           </div>
         </section>
 

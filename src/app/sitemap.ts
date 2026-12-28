@@ -1,21 +1,23 @@
 import { MetadataRoute } from 'next';
+import { getSiteUrl } from '@/lib/siteUrl';
 
 export default function sitemap(): MetadataRoute.Sitemap {
+  const siteUrl = getSiteUrl();
   return [
     {
-      url: 'https://acoor-clinic.vercel.app',
+      url: siteUrl,
       lastModified: new Date(),
       changeFrequency: 'weekly',
       priority: 1,
     },
     {
-      url: 'https://acoor-clinic.vercel.app/about',
+      url: `${siteUrl}/about`,
       lastModified: new Date(),
       changeFrequency: 'monthly',
       priority: 0.9,
     },
     {
-      url: 'https://acoor-clinic.vercel.app/book',
+      url: `${siteUrl}/book`,
       lastModified: new Date(),
       changeFrequency: 'weekly',
       priority: 0.8,

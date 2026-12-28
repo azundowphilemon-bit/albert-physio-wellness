@@ -50,9 +50,16 @@ EMAIL_PASS="abcdefghijklmnop"
 
 
 # ------------------------------------------------------------- #
-# INTERNAL ADMIN PORTAL CREDENTIALS                             #
+# INTERNAL ADMIN PORTAL CREDENTIALS & SITE CONFIG               #
 # ------------------------------------------------------------- #
 # Hardcoded custom passwords that block access to /admin and /it-admin routes
 ADMIN_PASSWORD="MySecureAdminPassword123"
 IT_ADMIN_PASSWORD="MySecureITPassword123"
+
+# Random 32+ character secret used to sign staff session cookies
+SESSION_SECRET="replace-with-a-long-random-secret-string"
+
+# Your live public website URL (no trailing slash) — used for SEO metadata,
+# sitemap, robots.txt, and password-reset redirects across any host (Hostinger, Vercel, Render)
+NEXT_PUBLIC_SITE_URL="https://yourdomain.com"
 ```

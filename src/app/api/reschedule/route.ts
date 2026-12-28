@@ -1,215 +1,316 @@
 import { NextResponse } from 'next/server';
-import { google } from 'googleapis';
-import nodemailer from 'nodemailer';
-import { createClient } from '@supabase/supabase-js';
+import {
+  getStaffSessionFromRequest,
+  hasOtherValidStaffSession,
+} from '@/lib/security/adminSession';
+import { verifyPatientRequest } from '@/lib/security/patientAuth';
+import {
+  findMatchingCalendarEvent,
+  getClinicIntegrations,
+} from '@/lib/google/clients';
+import { withSlotLocks } from '@/lib/google/bookingLock';
+import {
+  escapeHtml,
+  redactErrorForLog,
+  unsanitizeSheetDisplay,
+} from '@/lib/security/sanitize';
+import {
+  format12Hour,
+  isSlotBlockedByEvents,
+  isValidDateString,
+  isValidEmail,
+  isValidTimeString,
+  validateSlotTiming,
+} from '@/lib/validation/appointments';
 
 export async function POST(request: Request) {
   try {
-    const { email, oldDate, oldTime, newDate, newTime } = await request.json();
+    const body = (await request.json().catch(() => null)) as {
+      email?: unknown;
+      oldDate?: unknown;
+      oldTime?: unknown;
+      newDate?: unknown;
+      newTime?: unknown;
+    } | null;
 
-    if (!email || !oldDate || !oldTime || !newDate || !newTime) {
-      return NextResponse.json({ error: 'Missing required fields.' }, { status: 400 });
+    if (
+      !isValidEmail(body?.email) ||
+      !isValidDateString(body?.oldDate) ||
+      !isValidTimeString(body?.oldTime) ||
+      !isValidDateString(body?.newDate) ||
+      !isValidTimeString(body?.newTime)
+    ) {
+      return NextResponse.json(
+        { error: 'Valid email, oldDate, oldTime, newDate, and newTime are required.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    
-    const token = authHeader.replace('Bearer ', '');
-    const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
-    const { data: { user }, error } = await supabase.auth.getUser(token);
-    
-    if (error || !user || user.email?.toLowerCase() !== email.toLowerCase()) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const email = body.email.trim().toLowerCase();
+    const oldDate = body.oldDate;
+    const oldTime = body.oldTime;
+    const newDate = body.newDate;
+    const newTime = body.newTime;
+
+    if (oldDate === newDate && oldTime === newTime) {
+      return NextResponse.json(
+        { error: 'New appointment date and time must differ from the current slot.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
-    const privateKey = process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, '\n');
+    // Validate new slot working hours & future Berlin time
+    const timingCheck = validateSlotTiming(newDate, newTime);
+    if (!timingCheck.valid) {
+      return NextResponse.json(
+        { error: timingCheck.reason },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
 
-    // ── 1. Update Google Sheets ──
-    if (process.env.GOOGLE_CLIENT_EMAIL && privateKey && process.env.GOOGLE_SHEET_ID) {
-      const sheetsAuth = new google.auth.GoogleAuth({
-        credentials: { client_email: process.env.GOOGLE_CLIENT_EMAIL, private_key: privateKey },
-        scopes: ['https://www.googleapis.com/auth/spreadsheets'],
-      });
-      const sheets = google.sheets({ version: 'v4', auth: sheetsAuth });
-      const spreadsheet = await sheets.spreadsheets.get({ spreadsheetId: process.env.GOOGLE_SHEET_ID });
-      const sheetTitle = spreadsheet.data.sheets?.[0]?.properties?.title || 'Sheet1';
+    // Role-based access control: allow Clinic Admin OR owning Patient
+    const adminSession = getStaffSessionFromRequest(request, 'admin');
+    const patient = adminSession ? null : await verifyPatientRequest(request);
 
-      const sheetData = await sheets.spreadsheets.values.get({
-        spreadsheetId: process.env.GOOGLE_SHEET_ID,
-        range: `${sheetTitle}!A:N`,
-      });
+    if (!adminSession && !patient) {
+      const status = hasOtherValidStaffSession(request, 'admin') ? 403 : 401;
+      return NextResponse.json(
+        { error: status === 403 ? 'Forbidden: insufficient role.' : 'Unauthorized' },
+        { status, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
 
-      const rows = sheetData.data.values || [];
-      const rowIndex = rows.findIndex(
-        (row, i) => i > 0 &&
-          row[6]?.toLowerCase() === email.toLowerCase() &&
-          row[10] === oldDate &&
-          row[11] === oldTime
+    if (patient && patient.email !== email) {
+      return NextResponse.json(
+        { error: 'Forbidden: you can only reschedule your own appointments.' },
+        { status: 403, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    const integrations = getClinicIntegrations();
+    if (!integrations.isSheetsConfigured() || !integrations.isCalendarConfigured()) {
+      return NextResponse.json(
+        { error: 'Rescheduling service is temporarily unavailable.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    return await withSlotLocks([`${oldDate}|${oldTime}`, `${newDate}|${newTime}`], async () => {
+      // 1. Verify active appointment exists in Sheets
+      const { sheetTitle, rows } = await integrations.getAllSheetRows();
+
+      const activeRowIndex = rows.findIndex(
+        (row, i) =>
+          i > 0 &&
+          unsanitizeSheetDisplay(row[6]).toLowerCase() === email &&
+          unsanitizeSheetDisplay(row[10]) === oldDate &&
+          unsanitizeSheetDisplay(row[11]) === oldTime &&
+          unsanitizeSheetDisplay(row[13]) !== 'Cancelled'
       );
 
-      if (rowIndex === -1) {
-        return NextResponse.json({ error: 'Appointment not found.' }, { status: 404 });
-      }
-
-      const sheetRow = rowIndex + 1;
-      // Update columns K (date) and L (time) — indices 10 and 11
-      await sheets.spreadsheets.values.update({
-        spreadsheetId: process.env.GOOGLE_SHEET_ID,
-        range: `${sheetTitle}!K${sheetRow}:L${sheetRow}`,
-        valueInputOption: 'USER_ENTERED',
-        requestBody: { values: [[newDate, newTime]] },
-      });
-    }
-
-    // ── 2. Update Google Calendar ──
-    if (process.env.GOOGLE_CLIENT_EMAIL && privateKey && process.env.GOOGLE_CALENDAR_ID) {
-      try {
-        const calAuth = new google.auth.GoogleAuth({
-          credentials: { client_email: process.env.GOOGLE_CLIENT_EMAIL, private_key: privateKey },
-          scopes: ['https://www.googleapis.com/auth/calendar'],
-        });
-        const calendar = google.calendar({ version: 'v3', auth: calAuth });
-
-        // Find and delete old event
-        const startOfDay = new Date(`${oldDate}T00:00:00`);
-        const endOfDay = new Date(`${oldDate}T23:59:59`);
-        const events = await calendar.events.list({
-          calendarId: process.env.GOOGLE_CALENDAR_ID,
-          timeMin: startOfDay.toISOString(),
-          timeMax: endOfDay.toISOString(),
-          singleEvents: true,
-        });
-
-        const match = events.data.items?.find(ev => {
-          if (!ev.start?.dateTime) return false;
-          const evTime = new Date(ev.start.dateTime).toLocaleTimeString('en-GB', {
-            hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin'
-          });
-          return evTime === oldTime;
-        });
-
-        if (match?.id) {
-          await calendar.events.delete({
-            calendarId: process.env.GOOGLE_CALENDAR_ID,
-            eventId: match.id,
-          });
-        }
-
-        // Create new event
-        const [hours, minutes] = newTime.split(':').map(Number);
-        const endHours = String((hours + 1) % 24).padStart(2, '0');
-        const endTime = `${endHours}:${String(minutes).padStart(2, '0')}`;
-
-        // Get patient name from sheet for calendar summary
-        const sheetsAuth2 = new google.auth.GoogleAuth({
-          credentials: { client_email: process.env.GOOGLE_CLIENT_EMAIL, private_key: privateKey },
-          scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
-        });
-        const sheets2 = google.sheets({ version: 'v4', auth: sheetsAuth2 });
-        const spreadsheet2 = await sheets2.spreadsheets.get({ spreadsheetId: process.env.GOOGLE_SHEET_ID });
-        const sheetTitle2 = spreadsheet2.data.sheets?.[0]?.properties?.title || 'Sheet1';
-        const sheetData2 = await sheets2.spreadsheets.values.get({
-          spreadsheetId: process.env.GOOGLE_SHEET_ID!,
-          range: `${sheetTitle2}!A:N`,
-        });
-        const rows2 = sheetData2.data.values || [];
-        const updatedRow = rows2.find(
-          (row, i) => i > 0 &&
-            row[6]?.toLowerCase() === email.toLowerCase() &&
-            row[10] === newDate &&
-            row[11] === newTime
+      if (activeRowIndex === -1) {
+        const wasCancelled = rows.some(
+          (row, i) =>
+            i > 0 &&
+            unsanitizeSheetDisplay(row[6]).toLowerCase() === email &&
+            unsanitizeSheetDisplay(row[10]) === oldDate &&
+            unsanitizeSheetDisplay(row[11]) === oldTime &&
+            unsanitizeSheetDisplay(row[13]) === 'Cancelled'
         );
-        const patientName = updatedRow ? `${updatedRow[1]} ${updatedRow[2]}` : email;
-
-        await calendar.events.insert({
-          calendarId: process.env.GOOGLE_CALENDAR_ID,
-          requestBody: {
-            summary: `Physio: ${patientName} (Rescheduled)`,
-            description: `Email: ${email}\nRescheduled from ${oldDate} ${oldTime}`,
-            start: { dateTime: `${newDate}T${newTime}:00`, timeZone: 'Europe/Berlin' },
-            end: { dateTime: `${newDate}T${endTime}:00`, timeZone: 'Europe/Berlin' },
-          },
-        });
-      } catch (calErr: any) {
-        console.error('❌ Calendar reschedule error:', calErr.message);
+        if (wasCancelled) {
+          return NextResponse.json(
+            { error: 'Cannot reschedule a cancelled appointment. Please book a new appointment.' },
+            { status: 409, headers: { 'Cache-Control': 'no-store' } }
+          );
+        }
+        return NextResponse.json(
+          { error: 'Appointment not found.' },
+          { status: 404, headers: { 'Cache-Control': 'no-store' } }
+        );
       }
-    }
 
-    // ── 3. Send confirmation email ──
-    if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+      // 2. Check target slot availability in Google Sheets
+      const targetTakenInSheet = rows.some((row, i) => {
+        if (i === 0 || i === activeRowIndex) return false;
+        return (
+          unsanitizeSheetDisplay(row[10]) === newDate &&
+          unsanitizeSheetDisplay(row[11]) === newTime &&
+          unsanitizeSheetDisplay(row[13]) !== 'Cancelled'
+        );
+      });
+      if (targetTakenInSheet) {
+        return NextResponse.json(
+          { error: 'The requested new time slot is already booked. Please select another slot.' },
+          { status: 409, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+
+      // 3. Check target slot availability in Google Calendar (overlap + all-day events; fail closed!)
+      let targetEvents;
       try {
-        const transporter = nodemailer.createTransport({
-          service: 'gmail',
-          auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS },
-        });
-
-        const fmtDate = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', {
-          weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
-        });
-        
-        const format12Hour = (time24: string) => {
-          if (!time24) return '';
-          const [h, m] = time24.split(':');
-          const hours = parseInt(h, 10);
-          const suffix = hours >= 12 ? 'PM' : 'AM';
-          const hours12 = hours % 12 || 12;
-          return `${hours12}:${m} ${suffix}`;
-        };
-
-        const displayOldTime = format12Hour(oldTime);
-        const displayNewTime = format12Hour(newTime);
-
-        await transporter.sendMail({
-          from: `"Albert Physio & Wellness" <${process.env.EMAIL_USER}>`,
-          to: email,
-          subject: `Appointment Rescheduled — ${fmtDate(newDate)} at ${displayNewTime}`,
-          html: `
-            <!DOCTYPE html>
-            <html>
-            <body style="margin:0;padding:0;background:#f0fdfa;font-family:Inter,Arial,sans-serif;">
-              <div style="max-width:600px;margin:40px auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
-                <div style="background:linear-gradient(135deg,#115e59,#0d9488);padding:40px 32px;text-align:center;">
-                  <h1 style="color:#fff;margin:0;font-size:24px;">Albert Physio & Wellness</h1>
-                  <p style="color:#ccfbf1;margin:8px 0 0;font-size:14px;">Pokuasi, Accra, Ghana</p>
-                </div>
-                <div style="padding:32px;">
-                  <h2 style="color:#0f172a;margin:0 0 8px;">Appointment Rescheduled 📅</h2>
-                  <p style="color:#64748b;font-size:15px;margin:0 0 24px;">Your appointment has been successfully rescheduled.</p>
-
-                  <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:20px;margin-bottom:20px;">
-                    <h3 style="color:#64748b;font-size:13px;margin:0 0 12px;text-transform:uppercase;letter-spacing:0.5px;">Previous Appointment</h3>
-                    <p style="color:#94a3b8;font-size:14px;margin:0;text-decoration:line-through;">${fmtDate(oldDate)} at ${displayOldTime}</p>
-                  </div>
-
-                  <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:20px;margin-bottom:20px;">
-                    <h3 style="color:#166534;font-size:13px;margin:0 0 12px;text-transform:uppercase;letter-spacing:0.5px;">New Appointment</h3>
-                    <table style="width:100%;border-collapse:collapse;">
-                      <tr><td style="padding:8px 0;color:#64748b;font-size:14px;width:40%;">Date</td><td style="padding:8px 0;color:#0f172a;font-size:14px;font-weight:600;">${fmtDate(newDate)}</td></tr>
-                      <tr style="border-top:1px solid #dcfce7;"><td style="padding:8px 0;color:#64748b;font-size:14px;">Time</td><td style="padding:8px 0;color:#0f172a;font-size:14px;font-weight:600;">${displayNewTime}</td></tr>
-                    </table>
-                  </div>
-
-                  <p style="color:#94a3b8;font-size:12px;text-align:center;margin:0;">
-                    If you need to make further changes, log in to your patient portal.
-                  </p>
-                </div>
-                <div style="background:#f8fafc;padding:20px 32px;text-align:center;border-top:1px solid #e2e8f0;">
-                  <p style="color:#94a3b8;font-size:12px;margin:0;">© ${new Date().getFullYear()} Albert Physio & Wellness</p>
-                </div>
-              </div>
-            </body>
-            </html>
-          `,
-        });
-      } catch (emailErr: any) {
-        console.error('❌ Reschedule email error:', emailErr.message);
+        targetEvents = await integrations.listCalendarEventsForDate(newDate);
+      } catch (calReadErr: unknown) {
+        console.error('Reschedule target availability check failed:', redactErrorForLog(calReadErr));
+        return NextResponse.json(
+          { error: 'Unable to verify target slot availability in Google Calendar. No changes were made.' },
+          { status: 503, headers: { 'Cache-Control': 'no-store' } }
+        );
       }
-    }
 
-    return NextResponse.json({ success: true, message: 'Appointment rescheduled successfully.' });
+      if (isSlotBlockedByEvents(newDate, newTime, targetEvents)) {
+        return NextResponse.json(
+          { error: 'The requested new time slot is unavailable or overlaps an existing appointment.' },
+          { status: 409, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
 
-  } catch (error: any) {
-    console.error('Reschedule API Error:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+      const existingRow = rows[activeRowIndex];
+      const patientName =
+        `${unsanitizeSheetDisplay(existingRow[1])} ${unsanitizeSheetDisplay(existingRow[2])}`.trim() ||
+        email;
+      const sheetRow = activeRowIndex + 1;
+
+      // 4. Locate old Calendar event BEFORE mutating anything
+      let oldEventId: string | undefined;
+      try {
+        const oldEvents =
+          oldDate === newDate
+            ? targetEvents
+            : await integrations.listCalendarEventsForDate(oldDate);
+        oldEventId = findMatchingCalendarEvent(oldEvents, {
+          email,
+          dateStr: oldDate,
+          timeStr: oldTime,
+          patientName,
+        })?.id ?? undefined;
+      } catch (oldReadErr: unknown) {
+        console.error('Reschedule old event lookup failed:', redactErrorForLog(oldReadErr));
+        return NextResponse.json(
+          { error: 'Unable to read existing calendar event. No changes were made.' },
+          { status: 502, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+
+      // 5. Create NEW Calendar event FIRST
+      let newEventId: string;
+      try {
+        newEventId = await integrations.createCalendarEvent({
+          summary: `Physio: ${patientName} (Rescheduled)`,
+          description: `Email: ${email}\nRescheduled from ${oldDate} ${oldTime}`,
+          dateStr: newDate,
+          timeStr: newTime,
+          patientEmail: email,
+        });
+      } catch (createErr: unknown) {
+        console.error('Reschedule calendar create failed:', redactErrorForLog(createErr));
+        return NextResponse.json(
+          { error: 'Failed to reserve new slot in Google Calendar. Your original appointment is unchanged.' },
+          { status: 502, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+
+      // 6. Update Google Sheets (K:L) — rollback new Calendar event if Sheets update fails
+      try {
+        await integrations.updateSheetRange(`${sheetTitle}!K${sheetRow}:L${sheetRow}`, [
+          [newDate, newTime],
+        ]);
+      } catch (sheetErr: unknown) {
+        console.error('Reschedule sheet update failed; rolling back new calendar event:', redactErrorForLog(sheetErr));
+        try {
+          await integrations.deleteCalendarEvent(newEventId);
+        } catch (rollbackErr: unknown) {
+          console.error('Reschedule calendar rollback failed:', redactErrorForLog(rollbackErr));
+        }
+        return NextResponse.json(
+          { error: 'Failed to update appointment records. Your original appointment remains active.' },
+          { status: 502, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+
+      // 7. Delete OLD Calendar event (report warning if cleanup fails rather than hiding it)
+      let syncWarning: string | undefined;
+      if (oldEventId) {
+        try {
+          await integrations.deleteCalendarEvent(oldEventId);
+        } catch (delErr: unknown) {
+          console.error('Reschedule old event deletion failed:', redactErrorForLog(delErr));
+          syncWarning = 'New slot was saved, but the previous calendar entry could not be removed automatically.';
+        }
+      }
+
+      // 8. Send HTML-escaped confirmation email
+      if (integrations.isEmailConfigured() && process.env.EMAIL_USER) {
+        try {
+          const fmtDate = (d: string) =>
+            new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', {
+              weekday: 'long',
+              year: 'numeric',
+              month: 'long',
+              day: 'numeric',
+              timeZone: 'UTC',
+            });
+
+          const displayOldTime = format12Hour(oldTime);
+          const displayNewTime = format12Hour(newTime);
+
+          await integrations.sendEmail({
+            from: `"Albert Physio & Wellness" <${process.env.EMAIL_USER}>`,
+            to: email,
+            subject: `Appointment Rescheduled — ${fmtDate(newDate)} at ${displayNewTime}`,
+            html: `
+              <!DOCTYPE html>
+              <html>
+              <body style="margin:0;padding:0;background:#f0fdfa;font-family:Inter,Arial,sans-serif;">
+                <div style="max-width:600px;margin:40px auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
+                  <div style="background:linear-gradient(135deg,#115e59,#0d9488);padding:40px 32px;text-align:center;">
+                    <h1 style="color:#fff;margin:0;font-size:24px;">Albert Physio &amp; Wellness</h1>
+                    <p style="color:#ccfbf1;margin:8px 0 0;font-size:14px;">Pokuasi, Accra, Ghana</p>
+                  </div>
+                  <div style="padding:32px;">
+                    <h2 style="color:#0f172a;margin:0 0 8px;">Appointment Rescheduled</h2>
+                    <p style="color:#64748b;font-size:15px;margin:0 0 24px;">Your appointment has been successfully rescheduled.</p>
+                    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:20px;margin-bottom:20px;">
+                      <h3 style="color:#64748b;font-size:13px;margin:0 0 12px;text-transform:uppercase;letter-spacing:0.5px;">Previous Appointment</h3>
+                      <p style="color:#94a3b8;font-size:14px;margin:0;text-decoration:line-through;">${escapeHtml(fmtDate(oldDate))} at ${escapeHtml(displayOldTime)}</p>
+                    </div>
+                    <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:20px;margin-bottom:20px;">
+                      <h3 style="color:#166534;font-size:13px;margin:0 0 12px;text-transform:uppercase;letter-spacing:0.5px;">New Appointment</h3>
+                      <table style="width:100%;border-collapse:collapse;">
+                        <tr><td style="padding:8px 0;color:#64748b;font-size:14px;width:40%;">Date</td><td style="padding:8px 0;color:#0f172a;font-size:14px;font-weight:600;">${escapeHtml(fmtDate(newDate))}</td></tr>
+                        <tr style="border-top:1px solid #dcfce7;"><td style="padding:8px 0;color:#64748b;font-size:14px;">Time</td><td style="padding:8px 0;color:#0f172a;font-size:14px;font-weight:600;">${escapeHtml(displayNewTime)}</td></tr>
+                      </table>
+                    </div>
+                    <p style="color:#94a3b8;font-size:12px;text-align:center;margin:0;">
+                      If you need to make further changes, log in to your patient portal.
+                    </p>
+                  </div>
+                  <div style="background:#f8fafc;padding:20px 32px;text-align:center;border-top:1px solid #e2e8f0;">
+                    <p style="color:#94a3b8;font-size:12px;margin:0;">&copy; ${new Date().getFullYear()} Albert Physio &amp; Wellness</p>
+                  </div>
+                </div>
+              </body>
+              </html>
+            `,
+          });
+        } catch (emailErr: unknown) {
+          console.error('Reschedule confirmation email failed:', redactErrorForLog(emailErr));
+        }
+      }
+
+      return NextResponse.json(
+        {
+          success: true,
+          message: syncWarning ?? 'Appointment rescheduled successfully.',
+          ...(syncWarning ? { syncWarning } : {}),
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } }
+      );
+    });
+  } catch (error: unknown) {
+    console.error('Reschedule API Error:', redactErrorForLog(error));
+    return NextResponse.json(
+      { error: 'Unable to reschedule appointment right now.' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 }

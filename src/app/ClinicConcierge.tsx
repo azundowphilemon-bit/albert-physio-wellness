@@ -28,34 +28,30 @@ export default function ClinicConcierge() {
   const [isTyping, setIsTyping] = useState(false);
   const [hasInteracted, setHasInteracted] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const msgCounterRef = useRef(0);
 
-  const [messages, setMessages] = useState<Message[]>([
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen]);
+
+  const [welcomeMode, setWelcomeMode] = useState<'initial' | 'reset'>('initial');
+  const [chatMessages, setChatMessages] = useState<Message[]>([]);
+
+  const displayedMessages: Message[] = [
     {
       id: 'welcome',
       sender: 'bot',
-      text: t.concierge.welcomeText,
+      text: welcomeMode === 'reset' ? t.concierge.resetWelcomeText : t.concierge.welcomeText,
       time: t.concierge.justNow,
       suggestions: t.concierge.initialSuggestions,
     },
-  ]);
-
-  // Update the initial welcome message automatically when the user changes language if they haven't chatted yet
-  useEffect(() => {
-    setMessages((prev) => {
-      if (prev.length === 1 && prev[0].id === 'welcome') {
-        return [
-          {
-            id: 'welcome',
-            sender: 'bot',
-            text: t.concierge.welcomeText,
-            time: t.concierge.justNow,
-            suggestions: t.concierge.initialSuggestions,
-          },
-        ];
-      }
-      return prev;
-    });
-  }, [lang, t.concierge]);
+    ...chatMessages,
+  ];
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -65,7 +61,7 @@ export default function ClinicConcierge() {
     if (isOpen) {
       scrollToBottom();
     }
-  }, [messages, isOpen, isTyping]);
+  }, [chatMessages, isOpen, isTyping]);
 
   const getBotResponse = (userInput: string, currentLang: Language): Omit<Message, 'id' | 'sender' | 'time'> => {
     const q = userInput.toLowerCase().trim();
@@ -237,10 +233,9 @@ export default function ClinicConcierge() {
         return {
           text: '🌐 **Unsere Globale Klinikberatung:**\n\nEin zentraler Bestandteil der Mission von ACOOR ist die Verbindung von Patienten mit weltweit führenden Kliniken.\n\nÜber unser Netzwerk mit Spitzen-Universitätskliniken und orthopädischen Chirurgen in **Deutschland, der Schweiz und Großbritannien** bieten wir:\n• Ärztliche Zweitmeinungen zu MRT-Befunden & OP-Indikationen\n• Direkte medizinische Koordination für Spezialoperationen im Ausland\n• Nahtlose präoperative Vorbereitung und postoperative Reha in Accra.',
           action: {
-            label: '💬 Anfrage zur Klinikberatung per WhatsApp',
-            href: 'https://wa.me/49123456789?text=Hallo%20ACOOR,%20ich%20m%C3%B6chte%20mich%20%C3%BCber%20die%20internationale%20Klinikberatung%20informieren',
-            isExternal: true,
-            type: 'whatsapp',
+            label: '📩 Kontakt & Standort ansehen',
+            href: '/#contact',
+            type: 'primary',
           },
           suggestions: ['Über ACOOR & Fakultät', 'Post-OP Rehabilitation', 'Termin buchen'],
         };
@@ -249,10 +244,9 @@ export default function ClinicConcierge() {
         return {
           text: '🌐 **Notre Conseil Hospitalier Mondial :**\n\nUn pilier central de la mission d’ACOOR est de connecter les patients aux meilleures institutions médicales du monde.\n\nGrâce à notre réseau de cliniques universitaires et de chirurgiens orthopédistes en **Allemagne, en Suisse et au Royaume-Uni**, nous proposons :\n• Un deuxième avis médical expert sur vos IRM et indications chirurgicales\n• Une coordination médicale directe pour des interventions spécialisées à l’étranger\n• Une préparation préopératoire et une rééducation post-opératoire complète à Accra.',
           action: {
-            label: '💬 Contacter le Conseil Hospitalier sur WhatsApp',
-            href: 'https://wa.me/49123456789?text=Bonjour%20ACOOR,%20je%20souhaite%20me%20renseigner%20sur%20le%20Conseil%20Hospitalier%20International',
-            isExternal: true,
-            type: 'whatsapp',
+            label: '📩 Voir nos coordonnées',
+            href: '/#contact',
+            type: 'primary',
           },
           suggestions: ['À propos d’ACOOR', 'Rééducation Post-Chirurgicale', 'Prendre RDV'],
         };
@@ -260,10 +254,9 @@ export default function ClinicConcierge() {
       return {
         text: '🌐 **Our Global Hospital Advisory:**\n\nA core pillar of ACOOR’s mission is connecting African patients with the world’s leading medical institutions.\n\nThrough ACOOR’s clinical network with top university clinics and orthopedic surgeons across **Germany, Switzerland, and the UK**, we provide:\n• Expert second opinions on MRI scans & surgery recommendations\n• Direct medical coordination for specialized operations abroad\n• Seamless pre-surgery preparation and post-surgical rehabilitation back home in Accra.',
         action: {
-          label: '💬 Inquire About Hospital Advisory via WhatsApp',
-          href: 'https://wa.me/49123456789?text=Hello%20ACOOR,%20I%20would%20like%20to%20inquire%20about%20your%20International%20Hospital%20Advisory',
-          isExternal: true,
-          type: 'whatsapp',
+          label: '📩 View Clinic Contact Details',
+          href: '/#contact',
+          type: 'primary',
         },
         suggestions: ['About ACOOR', 'Post-Surgery Rehabilitation', 'Book a Consultation'],
       };
@@ -327,22 +320,22 @@ export default function ClinicConcierge() {
     ) {
       if (currentLang === 'de') {
         return {
-          text: '💰 **Unsere transparente Preisübersicht:**\n\n• **Umfassende Behandlungssitzung:** 300 GHS (45–60 Min. 1-zu-1 mit zertifiziertem Spezialisten)\n• **Online-Anzahlung:** 90 GHS (30 % zur verbindlichen Reservierung Ihres Termins)\n• **Restbetrag:** 210 GHS zahlbar vor Ort in der Klinik.',
-          action: { label: '📅 Jetzt Termin buchen (90 GHS Anzahlung)', href: '/book', type: 'primary' },
-          suggestions: ['Akzeptieren Sie Krankenversicherungen?', 'Wo ist die Klinik in Pokuasi?', 'WhatsApp-Chat'],
+          text: '💰 **Preisinformationen (Vorab-Übersicht):**\n\n• **Geplante Behandlungsgebühr:** 300 GHS (45–60 Min. 1-zu-1-Sitzung)\n• **Online-Zahlungen:** Derzeit noch nicht aktiviert. Bei einer Terminanfrage wird aktuell keine Online-Anzahlung erhoben.',
+          action: { label: '📅 Termin anfragen', href: '/book', type: 'primary' },
+          suggestions: ['Wo ist die Klinik in Pokuasi?', 'Geplante Öffnungszeiten?'],
         };
       }
       if (currentLang === 'fr') {
         return {
-          text: '💰 **Nos tarifs transparents :**\n\n• **Consultation & Séance Complète :** 300 GHS (45–60 min en individuel avec un spécialiste certifié)\n• **Acompte de Réservation en Ligne :** 90 GHS (30 % pour bloquer votre créneau)\n• **Solde Restant :** 210 GHS à régler sur place lors de votre rendez-vous.',
-          action: { label: '📅 Réserver un Créneau (Acompte 90 GHS)', href: '/book', type: 'primary' },
-          suggestions: ['Acceptez-vous les assurances ?', 'Où se trouve la clinique ?', 'Discuter sur WhatsApp'],
+          text: '💰 **Informations Tarifaires (Pré-ouverture) :**\n\n• **Tarif indicatif de séance :** 300 GHS (45–60 min en individuel)\n• **Paiements en ligne :** Non activés pour le moment. Aucun acompte en ligne n’est exigé lors de votre demande de rendez-vous.',
+          action: { label: '📅 Demander un rendez-vous', href: '/book', type: 'primary' },
+          suggestions: ['Où se trouve la clinique ?', 'Horaires prévus ?'],
         };
       }
       return {
-        text: 'Here is our transparent pricing:\n\n• **Comprehensive Session:** 300 GHS (45–60 min 1-on-1 with Certified Specialist)\n• **Online Booking Deposit:** 90 GHS (30% to reserve your exact Google Calendar slot)\n• **Remaining Balance:** 210 GHS paid at the clinic during your appointment.',
-        action: { label: '📅 Book Slot Now (90 GHS Deposit)', href: '/book', type: 'primary' },
-        suggestions: ['Do you accept health insurance?', 'Where is the clinic in Pokuasi?', 'Chat on WhatsApp'],
+        text: '💰 **Pricing Information (Pre-Launch Notice):**\n\n• **Planned Consultation Session:** 300 GHS (45–60 min 1-on-1 session)\n• **Online Payments:** Not yet active. No online deposit is charged or required at this time.',
+        action: { label: '📅 Request an Appointment', href: '/book', type: 'primary' },
+        suggestions: ['Where is the clinic in Pokuasi?', 'Planned opening hours?'],
       };
     }
 
@@ -397,22 +390,22 @@ export default function ClinicConcierge() {
     ) {
       if (currentLang === 'de') {
         return {
-          text: '⏰ **Öffnungszeiten der Klinik:**\n\n• **Montag – Donnerstag:** 08:00 – 18:00 Uhr\n• **Freitag:** 08:00 – 15:00 Uhr\n• **Samstag & Sonntag:** Geschlossen *(dringende Post-OP-Termine nach Vereinbarung)*\n\nOnline-Buchungen sind rund um die Uhr möglich!',
-          action: { label: '📅 Freie Termine ansehen', href: '/book', type: 'primary' },
-          suggestions: ['Wo befindet sich die Klinik?', 'Preise & Anzahlung?'],
+          text: '⏰ **Geplante Öffnungszeiten (Klinik noch vor offizieller Eröffnung):**\n\n• **Montag – Donnerstag:** 08:00 – 18:00 Uhr\n• **Freitag:** 08:00 – 15:00 Uhr\n• **Samstag & Sonntag:** Geschlossen\n\n*Hinweis: Die offiziellen Eröffnungszeiten werden vor dem Start bestätigt.*',
+          action: { label: '📅 Terminportal öffnen', href: '/book', type: 'primary' },
+          suggestions: ['Wo befindet sich die Klinik?', 'Preisinformationen?'],
         };
       }
       if (currentLang === 'fr') {
         return {
-          text: '⏰ **Horaires de la Clinique :**\n\n• **Lundi – Jeudi :** 08h00 – 18h00\n• **Vendredi :** 08h00 – 15h00\n• **Samedi & Dimanche :** Fermé *(suivis post-opératoires urgents sur rendez-vous)*\n\nVous pouvez réserver votre créneau 24h/24 en ligne !',
-          action: { label: '📅 Voir les Disponibilités', href: '/book', type: 'primary' },
-          suggestions: ['Où se trouve la clinique ?', 'Tarifs & Acompte ?'],
+          text: '⏰ **Horaires Prévus (Pré-ouverture de la Clinique) :**\n\n• **Lundi – Jeudi :** 08h00 – 18h00\n• **Vendredi :** 08h00 – 15h00\n• **Samedi & Dimanche :** Fermé\n\n*Remarque : Les horaires définitifs seront confirmés à l’ouverture officielle.*',
+          action: { label: '📅 Ouvrir le portail de rendez-vous', href: '/book', type: 'primary' },
+          suggestions: ['Où se trouve la clinique ?', 'Tarifs ?'],
         };
       }
       return {
-        text: '⏰ **Clinic Hours:**\n\n• **Monday – Thursday:** 08:00 – 18:00\n• **Friday:** 08:00 – 15:00\n• **Saturday & Sunday:** Closed *(urgent post-op follow-ups by prior arrangement)*\n\nYou can book appointments 24/7 directly through our real-time calendar!',
-        action: { label: '📅 View Real-Time Availability', href: '/book', type: 'primary' },
-        suggestions: ['Where is the clinic?', 'How much does a session cost?'],
+        text: '⏰ **Planned Clinic Hours (Opening Soon):**\n\n• **Monday – Thursday:** 08:00 – 18:00\n• **Friday:** 08:00 – 15:00\n• **Saturday & Sunday:** Closed\n\n*Note: The clinic has not officially opened yet; final operating hours will be confirmed upon opening.*',
+        action: { label: '📅 Open Booking Portal', href: '/book', type: 'primary' },
+        suggestions: ['Where is the clinic?', 'What are your fees?'],
       };
     }
 
@@ -435,37 +428,34 @@ export default function ClinicConcierge() {
     ) {
       if (currentLang === 'de') {
         return {
-          text: 'Sie erreichen unser ACOOR-Empfangsteam direkt per WhatsApp oder Telefon:\n\n• **WhatsApp:** Direktchat\n• **Telefon:** +49 123 456 789\n• **E-Mail:** info@albert-physio.de',
+          text: 'Sie erreichen das ACOOR-Team per E-Mail:\n\n• **E-Mail:** info@albert-physio.de\n• **Telefon / WhatsApp:** Wird zur offiziellen Klinikeröffnung bekannt gegeben.',
           action: {
-            label: '💬 WhatsApp öffnen (+49 123 456 789)',
-            href: 'https://wa.me/49123456789?text=Hallo%20ACOOR,%20ich%20habe%20eine%20Frage%20zu%20Ihren%20Leistungen',
-            isExternal: true,
-            type: 'whatsapp',
+            label: '📩 Kontakt & Standort ansehen',
+            href: '/#contact',
+            type: 'primary',
           },
-          suggestions: ['Online-Termin buchen', 'Standort & Öffnungszeiten'],
+          suggestions: ['Standort & geplante Öffnungszeiten', 'Über ACOOR & Fakultät'],
         };
       }
       if (currentLang === 'fr') {
         return {
-          text: 'Vous pouvez contacter directement la réception clinique d’ACOOR via WhatsApp ou par téléphone :\n\n• **WhatsApp :** Messagerie instantanée\n• **Téléphone :** +49 123 456 789\n• **E-mail :** info@albert-physio.de',
+          text: 'Vous pouvez contacter l’équipe ACOOR par e-mail :\n\n• **E-mail :** info@albert-physio.de\n• **Téléphone / WhatsApp :** Communiqué lors de l’ouverture officielle de la clinique.',
           action: {
-            label: '💬 Ouvrir WhatsApp (+49 123 456 789)',
-            href: 'https://wa.me/49123456789?text=Bonjour%20ACOOR,%20j%27ai%20une%20question%20concernant%20vos%20soins',
-            isExternal: true,
-            type: 'whatsapp',
+            label: '📩 Voir nos coordonnées',
+            href: '/#contact',
+            type: 'primary',
           },
-          suggestions: ['Prendre RDV en ligne', 'Adresse & Horaires'],
+          suggestions: ['Adresse & Horaires prévus', 'À propos d’ACOOR'],
         };
       }
       return {
-        text: 'You can connect directly with ACOOR clinical reception staff via WhatsApp or phone right now:\n\n• **WhatsApp:** Instant messaging\n• **Phone:** +49 123 456 789\n• **Email:** info@albert-physio.de',
+        text: 'You can reach the ACOOR team by email:\n\n• **Email:** info@albert-physio.de\n• **Phone / WhatsApp:** Official reception numbers will be published upon clinic opening.',
         action: {
-          label: '💬 Open WhatsApp (+49 123 456 789)',
-          href: 'https://wa.me/49123456789?text=Hello%20ACOOR,%20I%20have%20a%20question%20about%20your%20services',
-          isExternal: true,
-          type: 'whatsapp',
+          label: '📩 View Clinic Contact Details',
+          href: '/#contact',
+          type: 'primary',
         },
-        suggestions: ['Book an appointment online', 'Clinic Location & Hours'],
+        suggestions: ['Clinic Location & Planned Hours', 'About ACOOR'],
       };
     }
 
@@ -499,21 +489,23 @@ export default function ClinicConcierge() {
     const text = (textToSend || inputText).trim();
     if (!text) return;
 
+    msgCounterRef.current += 1;
     const userMessage: Message = {
-      id: `user-${Date.now()}`,
+      id: `user-${msgCounterRef.current}`,
       sender: 'user',
       text,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    setMessages((prev) => [...prev, userMessage]);
+    setChatMessages((prev) => [...prev, userMessage]);
     setInputText('');
     setIsTyping(true);
 
     setTimeout(() => {
       const botReply = getBotResponse(text, lang);
+      msgCounterRef.current += 1;
       const botMessage: Message = {
-        id: `bot-${Date.now()}`,
+        id: `bot-${msgCounterRef.current}`,
         sender: 'bot',
         text: botReply.text,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -521,7 +513,7 @@ export default function ClinicConcierge() {
         suggestions: botReply.suggestions,
         isEmergency: botReply.isEmergency,
       };
-      setMessages((prev) => [...prev, botMessage]);
+      setChatMessages((prev) => [...prev, botMessage]);
       setIsTyping(false);
     }, 450);
   };
@@ -533,15 +525,8 @@ export default function ClinicConcierge() {
   };
 
   const resetChat = () => {
-    setMessages([
-      {
-        id: 'welcome',
-        sender: 'bot',
-        text: t.concierge.resetWelcomeText,
-        time: t.concierge.justNow,
-        suggestions: t.concierge.initialSuggestions,
-      },
-    ]);
+    setWelcomeMode('reset');
+    setChatMessages([]);
   };
 
   return (
@@ -709,7 +694,7 @@ export default function ClinicConcierge() {
               background: '#f8fafc',
             }}
           >
-            {messages.map((msg) => (
+            {displayedMessages.map((msg) => (
               <div
                 key={msg.id}
                 style={{
@@ -737,7 +722,7 @@ export default function ClinicConcierge() {
                     whiteSpace: 'pre-line',
                   }}
                 >
-                  {msg.text}
+                  {renderFormattedText(msg.text)}
 
                   {/* Message Action Button */}
                   {msg.action && (
@@ -880,6 +865,16 @@ export default function ClinicConcierge() {
       )}
     </>
   );
+}
+
+function renderFormattedText(text: string): React.ReactNode {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
 }
 
 function getActionButtonStyle(type?: 'primary' | 'whatsapp' | 'secondary' | 'map'): React.CSSProperties {

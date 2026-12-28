@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { supabase } from '@/lib/supabase';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useLanguage } from '@/lib/i18n';
@@ -19,15 +18,16 @@ export default function ForgotPasswordPage() {
     setLoading(true);
 
     try {
-      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://acoor-clinic.vercel.app';
-      const redirectUrl = `${origin}/reset-password`;
-
-      const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: redirectUrl,
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim() }),
       });
 
-      if (resetError) {
-        setError(resetError.message);
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setError(data.error || 'Unable to send reset link right now. Please try again.');
         setLoading(false);
         return;
       }
@@ -62,33 +62,20 @@ export default function ForgotPasswordPage() {
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem', maxWidth: '480px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', color: '#fff' }}>
-            <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.9rem', flexShrink: 0 }}>
-              1
+          {[t.auth.forgotStep1, t.auth.forgotStep2, t.auth.forgotStep3].map((stepText, idx) => (
+            <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '1rem', color: '#fff' }}>
+              <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.9rem', flexShrink: 0 }}>
+                {idx + 1}
+              </div>
+              <span style={{ fontSize: '0.95rem' }}>{stepText}</span>
             </div>
-            <span style={{ fontSize: '0.95rem' }}>{t.auth.forgotStep1}</span>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', color: '#fff' }}>
-            <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.9rem', flexShrink: 0 }}>
-              2
-            </div>
-            <span style={{ fontSize: '0.95rem' }}>{t.auth.forgotStep2}</span>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', color: '#fff' }}>
-            <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.9rem', flexShrink: 0 }}>
-              3
-            </div>
-            <span style={{ fontSize: '0.95rem' }}>{t.auth.forgotStep3}</span>
-          </div>
+          ))}
         </div>
       </div>
 
       {/* Right Form Column */}
       <div className="right-col p-8" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '2rem' }}>
         <div className="glass-card fade-in" style={{ maxWidth: '440px', width: '100%', padding: '2.5rem', borderRadius: '20px', boxShadow: '0 20px 40px rgba(15, 23, 42, 0.08)' }}>
-          
           <div style={{ marginBottom: '1.75rem' }}>
             <h2 style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--secondary-color)', marginBottom: '0.5rem' }}>
               {t.auth.forgotFormTitle}
@@ -97,18 +84,18 @@ export default function ForgotPasswordPage() {
               {t.auth.forgotFormSub}
             </p>
           </div>
-          
+
           {error && (
-            <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '0.85rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', fontSize: '0.9rem' }}>
+            <div role="alert" style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '0.85rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', fontSize: '0.9rem' }}>
               {error}
             </div>
           )}
 
           {success ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', padding: '1.25rem', borderRadius: '12px' }}>
+              <div role="status" style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', padding: '1.25rem', borderRadius: '12px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem' }}>
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
                     <polyline points="22 4 12 14.01 9 11.01" />
                   </svg>
@@ -131,27 +118,18 @@ export default function ForgotPasswordPage() {
               >
                 {t.auth.sendDifferentEmail}
               </button>
-
-              <div style={{ textAlign: 'center', marginTop: '0.5rem' }}>
-                <a
-                  href={`https://wa.me/49123456789?text=Hello%20ACOOR,%20I%20am%20having%20trouble%20resetting%20my%20password%20for%20${encodeURIComponent(email)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ fontSize: '0.85rem', color: '#0d9488', textDecoration: 'none', fontWeight: 600 }}
-                >
-                  {t.auth.needHelpWhatsapp}
-                </a>
-              </div>
             </div>
           ) : (
             <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
               <div className="form-group">
-                <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 600, color: 'var(--secondary-color)', marginBottom: '0.4rem' }}>
+                <label htmlFor="forgot-email" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 600, color: 'var(--secondary-color)', marginBottom: '0.4rem' }}>
                   {t.auth.registeredEmailLabel}
                 </label>
                 <input
+                  id="forgot-email"
                   type="email"
                   required
+                  autoComplete="email"
                   placeholder="e.g. name@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}

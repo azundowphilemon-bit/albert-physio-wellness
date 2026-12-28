@@ -1,79 +1,89 @@
 import { NextResponse } from 'next/server';
-import { google } from 'googleapis';
+import { getClinicIntegrations } from '@/lib/google/clients';
+import { redactErrorForLog, unsanitizeSheetDisplay } from '@/lib/security/sanitize';
+import {
+  computeBookedSlotsForDate,
+  getClinicSlotsForDate,
+  isValidDateString,
+} from '@/lib/validation/appointments';
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const dateParam = searchParams.get('date'); // Format: YYYY-MM-DD
 
-    if (!dateParam) {
-      return NextResponse.json({ error: 'Date parameter is required.' }, { status: 400 });
+    if (!dateParam || !isValidDateString(dateParam)) {
+      return NextResponse.json(
+        { error: 'A valid date parameter (YYYY-MM-DD) is required.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
-    if (!process.env.GOOGLE_CLIENT_EMAIL || !process.env.GOOGLE_PRIVATE_KEY || !process.env.GOOGLE_CALENDAR_ID) {
-      console.warn('Google Calendar credentials missing. Returning empty array for availability.');
-      return NextResponse.json({ bookedSlots: [] });
+    const clinicSlots = getClinicSlotsForDate(dateParam);
+    if (clinicSlots.length === 0) {
+      return NextResponse.json(
+        {
+          date: dateParam,
+          closed: true,
+          closedReason: 'The clinic is closed on Saturdays and Sundays.',
+          clinicSlots: [],
+          bookedSlots: [],
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
-    const privateKey = process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n');
+    const integrations = getClinicIntegrations();
+    if (!integrations.isCalendarConfigured()) {
+      console.error('Availability check aborted: Google Calendar credentials missing.');
+      return NextResponse.json(
+        {
+          error: 'Appointment availability cannot be verified right now. Please try again later.',
+        },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
 
-    const auth = new google.auth.GoogleAuth({
-      credentials: {
-        client_email: process.env.GOOGLE_CLIENT_EMAIL,
-        private_key: privateKey,
-      },
-      scopes: ['https://www.googleapis.com/auth/calendar.readonly'],
+    const events = await integrations.listCalendarEventsForDate(dateParam);
+    const { bookedSlots } = computeBookedSlotsForDate(dateParam, events, {
+      includePastToday: true,
     });
+    const bookedSet = new Set(bookedSlots);
 
-    const calendar = google.calendar({ version: 'v3', auth });
-    
-    // Setup query boundaries
-    const startOfDay = new Date(`${dateParam}T00:00:00`);
-    const endOfDay = new Date(`${dateParam}T23:59:59`);
-
-    const response = await calendar.events.list({
-      calendarId: process.env.GOOGLE_CALENDAR_ID,
-      timeMin: startOfDay.toISOString(),
-      timeMax: endOfDay.toISOString(),
-      timeZone: 'Europe/Berlin',
-      singleEvents: true,
-      orderBy: 'startTime',
-    });
-
-    const events = response.data.items || [];
-    const bookedSlots: string[] = [];
-
-    // Map the events to 60-minute time slots (e.g. "10:00")
-    events.forEach(event => {
-      // Handle "All Day" events which block out the whole day
-      if (event.start?.date) {
-        for (let i = 8; i <= 17; i++) {
-          bookedSlots.push(`${i.toString().padStart(2, '0')}:00`);
-        }
-      } 
-      // Handle standard timed events
-      else if (event.start?.dateTime && event.end?.dateTime) {
-        let currentSlot = new Date(event.start.dateTime);
-        const endSlot = new Date(event.end.dateTime);
-        
-        while (currentSlot < endSlot) {
-          // Format based on the clinic timezone to safely extract HH:mm
-          const timeString = new Intl.DateTimeFormat('en-GB', {
-            hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin'
-          }).format(currentSlot);
-          
-          bookedSlots.push(timeString);
-          
-          // Increment by 1 hour to see if the event takes up the next slot too
-          currentSlot.setHours(currentSlot.getHours() + 1);
+    // Cross-check active (non-cancelled) bookings in Google Sheets to prevent Calendar/Sheets drift
+    if (integrations.isSheetsConfigured()) {
+      const { rows } = await integrations.getAllSheetRows();
+      for (let i = 1; i < rows.length; i++) {
+        const row = rows[i];
+        const rowDate = unsanitizeSheetDisplay(row[10]);
+        const rowTime = unsanitizeSheetDisplay(row[11]);
+        const rowStatus = unsanitizeSheetDisplay(row[13]);
+        if (
+          rowDate === dateParam &&
+          rowStatus !== 'Cancelled' &&
+          clinicSlots.includes(rowTime)
+        ) {
+          bookedSet.add(rowTime);
         }
       }
-    });
+    }
 
-    return NextResponse.json({ bookedSlots });
-
-  } catch (error: any) {
-    console.error('Availability API Error:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(
+      {
+        date: dateParam,
+        closed: false,
+        clinicSlots,
+        bookedSlots: clinicSlots.filter((s) => bookedSet.has(s)),
+      },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (error: unknown) {
+    console.error('Availability API Error:', redactErrorForLog(error));
+    return NextResponse.json(
+      {
+        error: 'Unable to check calendar availability right now. Please try again shortly.',
+      },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 }
